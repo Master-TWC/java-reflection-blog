@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>深入理解 Java 反射原理</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-content">
+    <h1>深入理解 Java 反射原理</h1>
+    <p class="subtitle">Reflection in Java — 从 JVM 底层到应用实践</p>
+    <p class="meta">谭韦常 &nbsp;·&nbsp; 2026 年 5 月</p>
+  </div>
+</header>
+
+<div class="blog-content">
+  <aside class="sidebar">
+    <h3>目录</h3>
+    <ul class="toc-list">
+      <li><a href="#intro">什么是反射</a></li>
+      <li><a href="#class-object">Class 对象</a></li>
+      <li><a href="#constructor">构造器反射</a></li>
+      <li><a href="#method">方法反射</a></li>
+      <li><a href="#field">字段反射</a></li>
+      <li><a href="#array">数组与模块</a></li>
+      <li><a href="#proxy">动态代理</a></li>
+      <li><a href="#performance">性能与安全</a></li>
+      <li><a href="#summary">总结</a></li>
+    </ul>
+  </aside>
+
+  <main class="main">
+
+    <!-- 什么是反射 -->
+    <article id="intro" class="article">
+      <h2>什么是反射</h2>
+
+      <p><strong>反射（Reflection）</strong> 是 Java 语言提供的一种运行时自省能力——程序在运行过程中能够获取任意类的内部信息，并直接操作对象的属性、方法和构造器。简单来说，<strong>反射让代码可以"看穿"类的内部结构</strong>。</p>
+
+      <p>在静态编译时代码只能调用编译期已知的类型和方法，而反射打破了这一限制：</p>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// 常规方式 —— 编译期确定
+Student s = new Student();
+s.study();
+
+// 反射方式 —— 运行时动态解析
+Class&lt;?&gt; clazz = Class.forName("com.example.Student");
+Object obj = clazz.getDeclaredConstructor().newInstance();
+Method m = clazz.getMethod("study");
+m.invoke(obj);</code></pre>
+      </div>
+
+      <h3>反射的核心能力</h3>
+      <ul>
+        <li>在运行时获取任意类的 <code>Class</code> 对象</li>
+        <li>动态获取类的构造方法、成员方法、字段信息</li>
+        <li>绕过访问权限检查（突破 <code>private</code> 限制）</li>
+        <li>创建无法在编译期确定的类的实例</li>
+      </ul>
+
+      <h3>应用场景</h3>
+      <ul>
+        <li><strong>框架核心</strong> — Spring IoC 容器、MyBatis 映射、JUnit 测试引擎</li>
+        <li><strong>序列化/反序列化</strong> — Jackson、Gson、Fastjson 等 JSON 库</li>
+        <li><strong>动态代理</strong> — AOP 面向切面编程</li>
+        <li><strong>IDE 工具</strong> — 代码补全、自动提示、调试器</li>
+        <li><strong>数据库 ORM</strong> — Hibernate、MyBatis 将表映射到对象</li>
+      </ul>
+
+      <div class="info-box note">
+        <h4>💡 核心思想</h4>
+        <p>反射的底层依赖 JVM 的方法区（Method Area）中存储的类元数据。每个类在 JVM 中只对应一个 <code>Class</code> 实例，这个实例就是反射的入口。</p>
+      </div>
+    </article>
+
+    <!-- Class 对象 -->
+    <article id="class-object" class="article">
+      <h2>Class 对象：反射的入口</h2>
+
+      <p>在 JVM 的类加载机制中，当字节码被加载到内存时，JVM 会自动创建一个 <code>java.lang.Class</code> 对象。这个对象包含了该类的完整结构信息——它是反射的<strong>唯一入口</strong>。</p>
+
+      <h3>获取 Class 对象的三种方式</h3>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// 方式一：Class.forName() —— 最常用，适合动态加载
+Class&lt;?&gt; clazz1 = Class.forName("java.util.ArrayList");
+
+// 方式二：类名.class —— 不触发静态初始化块
+Class&lt;String&gt; clazz2 = String.class;
+
+// 方式三：对象.getClass() —— 已有实例时
+String s = "hello";
+Class&lt;?&gt; clazz3 = s.getClass();</code></pre>
+      </div>
+
+      <div class="info-box tip">
+        <h4>✅ 推荐使用 forName</h4>
+        <p>在框架开发中 <code>Class.forName()</code> 是最常见的方式，因为它允许类名以字符串形式从配置文件读取，实现真正意义上的动态加载。</p>
+      </div>
+
+      <h3>Class 对象的内部结构</h3>
+
+      <p>一个 <code>Class</code> 对象在 JVM 中包含以下关键信息：</p>
+
+      <div class="diagram">
+┌──────────────────────────────────────┐
+│          Class&lt;T&gt; Object              │
+├──────────────────────────────────────┤
+│  className     → "java.util.ArrayList"│
+│  modifiers     → public              │
+│  package       → java.util           │
+│  superClass    → AbstractList        │
+│  interfaces    → List, Serializable  │
+│  constructors  → Constructor[]       │
+│  methods       → Method[]            │
+│  fields        → Field[]             │
+│  annotations   → Annotation[]        │
+└──────────────────────────────────────┘</div>
+
+      <h3>常用 API</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>方法</th><th>返回</th><th>说明</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>getName()</code></td><td>String</td><td>获取全限定类名</td></tr>
+            <tr><td><code>getSimpleName()</code></td><td>String</td><td>获取简类名</td></tr>
+            <tr><td><code>getModifiers()</code></td><td>int</td><td>获取访问修饰符</td></tr>
+            <tr><td><code>getSuperclass()</code></td><td>Class</td><td>获取父类</td></tr>
+            <tr><td><code>getInterfaces()</code></td><td>Class[]</td><td>获取实现的接口</td></tr>
+            <tr><td><code>getPackage()</code></td><td>Package</td><td>获取包信息</td></tr>
+            <tr><td><code>getAnnotations()</code></td><td>Annotation[]</td><td>获取注解</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="info-box warning">
+        <h4>⚠️ 注意</h4>
+        <p>同一个类在 JVM 中只会存在一个 <code>Class</code> 实例，三种方式获取到的对象是 == 相等的。这与类加载器（ClassLoader）的命名空间有关。</p>
+      </div>
+    </article>
+
+    <!-- 构造器反射 -->
+    <article id="constructor" class="article">
+      <h2>构造器反射：动态创建对象</h2>
+
+      <p>反射允许在运行时通过 <code>Constructor</code> 对象调用构造方法来创建类的实例，即使构造方法的参数类型在编译期未知。</p>
+
+      <h3>获取构造器</h3>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>public class User {
+    private String name;
+    private int age;
+
+    public User() {}
+    public User(String name) { this.name = name; }
+    private User(String name, int age) {
+        this.name = name;
+        this.age = age;
+    }
+}
+
+// 获取所有公共构造器
+Constructor&lt;?&gt;[] publics = clazz.getConstructors();
+
+// 获取所有构造器（包括 private）
+Constructor&lt;?&gt;[] all = clazz.getDeclaredConstructors();
+
+// 获取指定参数类型的构造器
+Constructor&lt;User&gt; c = clazz.getDeclaredConstructor(String.class, int.class);</code></pre>
+      </div>
+
+      <h3>通过构造器创建对象</h3>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// 1. 调用无参构造
+User u1 = clazz.getDeclaredConstructor().newInstance();
+
+// 2. 调用有参构造
+Constructor&lt;User&gt; c = clazz.getDeclaredConstructor(String.class);
+User u2 = c.newInstance("Alice");
+
+// 3. 调用 private 构造器
+Constructor&lt;User&gt; pc = clazz.getDeclaredConstructor(String.class, int.class);
+pc.setAccessible(true);   // 突破 private 限制！
+User u3 = pc.newInstance("Bob", 25);</code></pre>
+      </div>
+
+      <div class="info-box warning">
+        <h4>⚠️ setAccessible 的安全含义</h4>
+        <p><code>setAccessible(true)</code> 会抑制 Java 语言的访问控制检查。这在框架中很常用，但也破坏了封装性。从 Java 17 开始，模块化系统对反射访问有更严格的限制（见后文）。</p>
+      </div>
+
+      <h3>Class.newInstance() 的弃用</h3>
+      <p>在早期 Java 版本中，可以通过 <code>clazz.newInstance()</code> 直接创建对象，但该方法已在 Java 9 中被标记为 <code>@Deprecated</code>。原因是它只能调用无参构造，且会将构造方法抛出的任何异常包装为 <code>InvocationTargetException</code>。推荐使用 <code>getDeclaredConstructor().newInstance()</code> 替代。</p>
+    </article>
+
+    <!-- 方法反射 -->
+    <article id="method" class="article">
+      <h2>方法反射：动态调用方法</h2>
+
+      <p>反射最强大的能力之一：在运行时动态调用对象的任意方法，包括私有方法。</p>
+
+      <h3>获取 Method 对象</h3>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// 获取所有公共方法（包括继承的）
+Method[] methods = clazz.getMethods();
+
+// 获取本类声明的所有方法（不包括继承的）
+Method[] declared = clazz.getDeclaredMethods();
+
+// 获取指定方法（方法名 + 参数类型）
+Method m1 = clazz.getMethod("setName", String.class);
+Method m2 = clazz.getDeclaredMethod("privateMethod", int.class);</code></pre>
+      </div>
+
+      <h3>调用 Method</h3>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>public class Calculator {
+    public int add(int a, int b) { return a + b; }
+    private void secret() { System.out.println("secret"); }
+    public static void hello() { System.out.println("Hello!"); }
+}
+
+// 调用普通方法
+Calculator calc = new Calculator();
+Method add = clazz.getMethod("add", int.class, int.class);
+int result = (int) add.invoke(calc, 3, 5);   // result = 8
+
+// 调用私有方法
+Method secret = clazz.getDeclaredMethod("secret");
+secret.setAccessible(true);
+secret.invoke(calc);
+
+// 调用静态方法（invoke 的第一个参数传 null）
+Method hello = clazz.getMethod("hello");
+hello.invoke(null);</code></pre>
+      </div>
+
+      <h3>Method 的工作原理</h3>
+
+      <p>当我们调用 <code>method.invoke(obj, args)</code> 时，JVM 内部大致经历了以下步骤：</p>
+      <ol>
+        <li><strong>权限检查</strong> — 如果 <code>setAccessible(true)</code> 未调用，检查调用者是否有权限访问该方法</li>
+        <li><strong>参数装箱</strong> — 基本类型参数自动装箱为包装类型（如 <code>int → Integer</code>）</li>
+        <li><strong>方法派发</strong> — JVM 根据 <code>Method</code> 对象内部存储的 <strong>方法索引</strong> 在虚方法表中查找对应实现</li>
+        <li><strong>动态调用</strong> — 通过 <code>native</code> 方法执行实际的 JVM 调用指令</li>
+      </ol>
+
+      <p>在 HotSpot VM 中，反射调用有两条路径：</p>
+      <ul>
+        <li><strong>Native 调用</strong>（首次）— 通过 JNI 委托给 Native 方法实现</li>
+        <li><strong>动态生成字节码</strong>（调用多次后）— JVM 会动态生成 <code>MethodAccessor</code> 实现类，直接进行 Java 方法调用，性能大幅提升</li>
+      </ul>
+
+      <div class="info-box tip">
+        <h4>📈 性能优化：膨胀阈值</h4>
+        <p>反射调用存在一个"膨胀阈值"（默认 15 次）。当同一个 <code>Method</code> 被调用超过 15 次后，JVM 会在运行时生成字节码来实现直接调用，而非每次都走 JNI 路径。这大幅优化了高频反射场景的性能。</p>
+      </div>
+    </article>
+
+    <!-- 字段反射 -->
+    <article id="field" class="article">
+      <h2>字段反射：动态读写属性</h2>
+
+      <p>通过 <code>Field</code> 对象，我们可以在运行时读取和修改对象的字段值——即使该字段被 <code>private</code> 或 <code>final</code> 修饰。</p>
+
+      <h3>获取 Field 对象</h3>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>Field[] fields = clazz.getFields();             // 所有 public 字段（含继承）
+Field[] declared = clazz.getDeclaredFields();   // 本类所有字段
+
+Field f1 = clazz.getField("name");              // public 字段
+Field f2 = clazz.getDeclaredField("age");       // 任意字段</code></pre>
+      </div>
+
+      <h3>读写字段</h3>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>public class Person {
+    public String name;
+    private int age;
+    private static final double PI = 3.14159;
+}
+
+Person p = new Person();
+
+// 读 public 字段
+Field nameField = clazz.getField("name");
+nameField.set(p, "Alice");
+String name = (String) nameField.get(p);   // "Alice"
+
+// 读写 private 字段
+Field ageField = clazz.getDeclaredField("age");
+ageField.setAccessible(true);
+ageField.setInt(p, 25);
+int age = ageField.getInt(p);              // 25
+
+// 读写 static 字段（对象参数传 null）
+Field piField = clazz.getDeclaredField("PI");
+piField.setAccessible(true);
+System.out.println(piField.get(null));     // 3.14159</code></pre>
+      </div>
+
+      <div class="info-box warning">
+        <h4>⚠️ 修改 final 字段的风险</h4>
+        <p>通过反射可以修改 <code>private final</code> 字段，但这种做法极其危险。对于 <code>static final</code> 基本类型常量（如 <code>static final int</code>），JVM 在编译期会进行常量内联，运行时修改可能不会生效。</p>
+      </div>
+
+      <h3>Field 的类型感知</h3>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>Field f = clazz.getDeclaredField("age");
+
+Class&lt;?&gt; fieldType = f.getType();           // int
+int modifiers = f.getModifiers();            // private
+
+// 判断修饰符
+boolean isPrivate = Modifier.isPrivate(modifiers);   // true
+boolean isStatic  = Modifier.isStatic(modifiers);    // false
+boolean isFinal   = Modifier.isFinal(modifiers);     // false</code></pre>
+      </div>
+    </article>
+
+    <!-- 数组与模块 -->
+    <article id="array" class="article">
+      <h2>数组反射与模块系统</h2>
+
+      <h3>反射操作数组</h3>
+
+      <p><code>java.lang.reflect.Array</code> 工具类提供了通过反射创建和操作数组的能力：</p>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// 动态创建数组
+int[] arr = (int[]) Array.newInstance(int.class, 5);
+
+// 读写数组元素
+Array.set(arr, 0, 10);
+Array.set(arr, 1, 20);
+int val = Array.getInt(arr, 0);   // 10
+
+// 多维数组
+Object matrix = Array.newInstance(int.class, 3, 4);
+Array.set(Array.get(matrix, 0), 1, 42);</code></pre>
+      </div>
+
+      <h3>Java 9+ 模块系统对反射的影响</h3>
+
+      <p>从 Java 9 引入模块化系统（JPMS）后，反射行为发生了重要变化：</p>
+
+      <ul>
+        <li><strong>模块封装</strong> — 如果类所在的包没有被 <code>exports</code> 或 <code>opens</code> 导出，反射将无法访问其内部成员</li>
+        <li><strong>非法反射警告</strong> — Java 9+ 在反射访问非公开成员时会打印 <code>Illegal reflective access</code> 警告</li>
+        <li><strong>Java 17+ 严格限制</strong> — 默认不允许反射访问非公开成员，除非通过 <code>--add-opens</code> JVM 参数显式开放</li>
+      </ul>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Shell</span><button class="copy-btn">复制</button></div>
+        <pre><code># 在 JVM 启动参数中开放模块反射访问
+--add-opens java.base/java.lang=ALL-UNNAMED
+--add-opens java.base/java.util=ALL-UNNAMED</code></pre>
+      </div>
+
+      <div class="info-box note">
+        <h4>📌 框架兼容性</h4>
+        <p>这是 Spring Boot 3.x 从 Java 17 迁移中遇到的核心问题之一。许多框架需要在 <code>module-info.java</code> 中使用 <code>opens</code> 声明来支持反射。</p>
+      </div>
+    </article>
+
+    <!-- 动态代理 -->
+    <article id="proxy" class="article">
+      <h2>动态代理：反射的高级应用</h2>
+
+      <p>动态代理是反射机制最经典的应用之一。它允许在运行时动态创建代理类，将方法调用转发给 <code>InvocationHandler</code> 处理。这是 Spring AOP 的基石。</p>
+
+      <h3>JDK 动态代理</h3>
+
+      <p>JDK 动态代理要求目标对象<strong>实现接口</strong>。核心 API 是 <code>java.lang.reflect.Proxy</code> 和 <code>InvocationHandler</code>：</p>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// 1. 定义接口
+public interface UserService {
+    void addUser(String name);
+    void deleteUser(int id);
+}
+
+// 2. 真实实现
+public class UserServiceImpl implements UserService {
+    public void addUser(String name) {
+        System.out.println("添加用户: " + name);
+    }
+    public void deleteUser(int id) {
+        System.out.println("删除用户: " + id);
+    }
+}
+
+// 3. InvocationHandler
+public class LogHandler implements InvocationHandler {
+    private final Object target;
+
+    public LogHandler(Object target) {
+        this.target = target;
+    }
+
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] args)
+            throws Throwable {
+        System.out.println("[日志] 调用方法: " + method.getName());
+        long start = System.nanoTime();
+
+        Object result = method.invoke(target, args);  // 反射调用
+
+        long elapsed = System.nanoTime() - start;
+        System.out.println("[日志] 耗时: " + elapsed + "ns");
+        return result;
+    }
+}
+
+// 4. 创建代理
+UserService target = new UserServiceImpl();
+UserService proxy = (UserService) Proxy.newProxyInstance(
+    target.getClass().getClassLoader(),
+    target.getClass().getInterfaces(),
+    new LogHandler(target)
+);
+
+proxy.addUser("Alice");
+// 输出:
+// [日志] 调用方法: addUser
+// 添加用户: Alice
+// [日志] 耗时: 123456ns</code></pre>
+      </div>
+
+      <h3>CGLIB 动态代理</h3>
+
+      <p>JDK 动态代理的局限是必须实现接口。对于没有接口的类，可以使用 CGLIB（Code Generation Library），它通过<strong>继承</strong>目标类并重写方法来实现代理：</p>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// CGLIB 代理（Spring 内部集成）
+public class UserService {
+    public void addUser(String name) {
+        System.out.println("添加用户: " + name);
+    }
+}
+
+// CGLIB 通过继承创建子类代理
+// Proxy.newProxyInstance → JDK 动态代理（基于接口）
+// Enhancer.create       → CGLIB 动态代理（基于继承）</code></pre>
+      </div>
+
+      <h3>代理的底层原理</h3>
+
+      <p>当调用 <code>Proxy.newProxyInstance()</code> 时，JVM 会：</p>
+      <ol>
+        <li>在内存中动态生成代理类的字节码（<code>$Proxy0</code>）</li>
+        <li>代理类继承 <code>java.lang.reflect.Proxy</code> 并实现目标接口</li>
+        <li>通过 <code>ClassLoader</code> 加载代理类并实例化</li>
+        <li>所有方法调用都被转发到 <code>InvocationHandler.invoke()</code></li>
+      </ol>
+
+      <div class="diagram">
+┌──────────────────────────────────────────┐
+│              Client                      │
+│    proxy.addUser("Alice")                │
+└──────────┬───────────────────────────────┘
+           │
+           ▼
+┌──────────────────────────────────────────┐
+│       $Proxy0 (动态生成的代理类)            │
+│   extends java.lang.reflect.Proxy         │
+│   implements UserService                  │
+│                                          │
+│   addUser() {                            │
+│     super.h.invoke(this, addUser, args)  │
+│   }                                      │
+└──────────┬───────────────────────────────┘
+           │
+           ▼
+┌──────────────────────────────────────────┐
+│        InvocationHandler                 │
+│   invoke() {                             │
+│     before();                            │
+│     method.invoke(target, args);  ← 反射  │
+│     after();                             │
+│   }                                      │
+└──────────────────────────────────────────┘</div>
+    </article>
+
+    <!-- 性能与安全 -->
+    <article id="performance" class="article">
+      <h2>性能与安全考量</h2>
+
+      <h3>反射的性能开销</h3>
+
+      <p>反射虽然强大，但相比正常调用存在明显的性能开销。以下是在相同机器上的粗略对比：</p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>调用方式</th><th>相对耗时</th><th>原因</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>正常方法调用</td><td>1×</td><td>编译期确定，JIT 可以内联优化</td></tr>
+            <tr><td>反射（缓存 Method）</td><td>~10×</td><td>需要类型检查、参数装箱</td></tr>
+            <tr><td>反射（每次都查找）</td><td>~1000×</td><td>每次额外执行安全检查和 Method 查找</td></tr>
+            <tr><td>反射 + setAccessible(true)</td><td>~5×</td><td>跳过访问控制检查</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>性能优化建议</h3>
+      <ul>
+        <li><strong>缓存 Method / Field / Constructor 对象</strong> — 避免反复调用 <code>getMethod()</code> 等查找方法</li>
+        <li><strong>使用 setAccessible(true)</strong> — 跳过安全检查，在高频场景下可提升近一倍性能</li>
+        <li><strong>优先使用类型特定的方法</strong> — 如 <code>getInt()</code>、<code>setDouble()</code> 代替 <code>get()</code>、<code>set()</code>，避免装箱拆箱</li>
+        <li><strong>考虑 MethodHandle</strong> — Java 7+ 提供的 <code>java.lang.invoke.MethodHandle</code> 性能更接近原生调用</li>
+        <li><strong>编译期代码生成</strong> — 在框架开发中，可以考虑在编译期生成访问代码，完全避免反射</li>
+      </ul>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// ✅ 好的实践：缓存 Method
+public class ReflectionBenchmark {
+    // 缓存，避免每次查找
+    private static final Method GET_NAME;
+    static {
+        try {
+            GET_NAME = User.class.getMethod("getName");
+            GET_NAME.setAccessible(true);
+        } catch (NoSuchMethodException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    public static String getName(User user) throws Exception {
+        return (String) GET_NAME.invoke(user);
+    }
+}</code></pre>
+      </div>
+
+      <h3>MethodHandle：反射的现代替代</h3>
+
+      <p>Java 7 引入的 <code>MethodHandle</code> 提供了类似反射但更高效、更灵活的方法调用方式。它与 <code>java.lang.invoke</code> 包一起构成了"方法句柄"体系：</p>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// 使用 MethodHandle 替代反射
+public class MethodHandleDemo {
+    public void sayHello(String name) {
+        System.out.println("Hello, " + name);
+    }
+
+    public static void main(String[] args) throws Throwable {
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        MethodType mt = MethodType.methodType(void.class, String.class);
+
+        MethodHandle mh = lookup.findVirtual(
+            MethodHandleDemo.class, "sayHello", mt);
+
+        // 调用 — 比反射更接近底层
+        mh.invoke(new MethodHandleDemo(), "Alice");
+    }
+}</code></pre>
+      </div>
+
+      <div class="info-box note">
+        <h4>💡 MethodHandle vs 反射</h4>
+        <p><code>MethodHandle</code> 在创建时进行类型检查，而反射在调用时才检查。MethodHandle 的调用更接近 JVM 的 <code>invokevirtual</code>、<code>invokespecial</code> 等指令，因此 JIT 优化效果更好。</p>
+      </div>
+
+      <h3>安全风险</h3>
+      <ul>
+        <li><strong>破坏封装</strong> — <code>setAccessible(true)</code> 可以访问私有成员，打破类的封装契约</li>
+        <li><strong>绕过验证</strong> — 通过反射直接修改字段可以绕过构造器中的验证逻辑</li>
+        <li><strong>单例破坏</strong> — 通过反射调用私有构造器可以创建新的实例，破坏单例模式</li>
+        <li><strong>不可变对象篡改</strong> — 可以修改 <code>final</code> 字段的值（有限制）</li>
+      </ul>
+
+      <div class="code-block">
+        <div class="code-header"><span class="lang">Java</span><button class="copy-btn">复制</button></div>
+        <pre><code>// 反射破坏单例示例
+public class Singleton {
+    private static final Singleton INSTANCE = new Singleton();
+    private Singleton() {}
+
+    public static Singleton getInstance() { return INSTANCE; }
+}
+
+// 通过反射创建第二个实例
+Constructor&lt;Singleton&gt; c = Singleton.class.getDeclaredConstructor();
+c.setAccessible(true);
+Singleton s2 = c.newInstance();  // 破坏了单例！
+// 解决方案：在私有构造器中抛出异常</code></pre>
+      </div>
+    </article>
+
+    <!-- 总结 -->
+    <article id="summary" class="article">
+      <h2>总结</h2>
+
+      <h3>关键要点</h3>
+      <ol>
+        <li><strong>反射的本质</strong> — 利用 JVM 方法区中存储的类元数据，在运行时动态获取类的结构信息并操作对象</li>
+        <li><strong>Class 是入口</strong> — 所有反射操作都从 <code>Class</code> 对象开始，它对应 JVM 中的类的元数据</li>
+        <li><strong>三组核心 API</strong> — <code>Constructor</code>（创建对象）、<code>Method</code>（调用方法）、<code>Field</code>（读写字段）</li>
+        <li><strong>setAccessible 双刃剑</strong> — 既赋予框架强大能力，也破坏了封装性，需要谨慎使用</li>
+        <li><strong>动态代理</strong> — 是框架 AOP 的核心，JDK 代理基于接口，CGLIB 基于继承</li>
+        <li><strong>模块化限制</strong> — Java 9+ 模块系统对反射施加了更严格的访问控制</li>
+      </ol>
+
+      <h3>反射在主流框架中的应用</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>框架</th><th>反射应用场景</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Spring IoC</td><td>扫描包、解析注解、动态创建 Bean 实例、注入依赖</td></tr>
+            <tr><td>Spring AOP</td><td>JDK 动态代理 / CGLIB 实现切面编程</td></tr>
+            <tr><td>MyBatis</td><td>解析 Mapper 接口方法、动态生成代理实现 SQL 映射</td></tr>
+            <tr><td>JUnit</td><td>查找 @Test 注解标记的方法并动态调用</td></tr>
+            <tr><td>Jackson / Gson</td><td>通过反射读取字段名和值，完成序列化/反序列化</td></tr>
+            <tr><td>Tomcat / 应用服务器</td><td>使用反射加载和实例化 Servlet</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <blockquote>
+        <p>反射是 Java 动态特性的基石。它让框架可以在不了解具体类的情况下操作对象，实现了 IoC、AOP、ORM 等核心能力。但灵活性的代价是性能和安全性的折中——在使用反射时，始终要在<strong>灵活性</strong>与<strong>安全性</strong>之间找到平衡。</p>
+      </blockquote>
+
+    </article>
+
+  </main>
+</div>
+
+<footer class="site-footer">
+  <p>© 2026 谭韦常 · 基于 GitHub Pages 发布</p>
+</footer>
+
+<script src="js/main.js"></script>
+</body>
+</html>
